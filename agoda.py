@@ -88,7 +88,8 @@ _load_state()
 
 
 def prop(pid):
-    return PROPERTIES.get(str(pid)) or {"scenario": S["default_scenario"], "price": 100}
+    return PROPERTIES.get(str(pid)) or {"scenario": S["default_scenario"], "price": 100,
+                                          "refundable": True, "deadline": None}
 
 
 def label(pid):
@@ -97,7 +98,9 @@ def label(pid):
 
 
 def is_nrf(pid):
-    return prop(pid)["scenario"] == "TIMEOUT_BOOKED_NRF"
+    # Independent of scenario — set directly per property (control panel's
+    # Refundable column), not derived from the TIMEOUT_BOOKED_NRF scenario.
+    return not prop(pid).get("refundable", True)
 
 
 def r2(x):
@@ -122,12 +125,17 @@ def room_plan(pid, check_in, check_out, rooms, currency, changed=False):
     nights = max((co - ci).days, 1)
     inc, exc, tax = per_night(pid, changed)
     total_inc, total_exc, total_tax = r2(inc * nights * rooms), r2(exc * nights * rooms), r2(tax * nights * rooms)
+    p = prop(pid)
     if is_nrf(pid):
         policy = {"code": "365D100P_100P", "translatedCancellationText": "This booking is non-refundable.",
                   "date": [{"onward": iso_day(date.today()), "rate": {"inclusive": inc * nights}}]}
         free = False
     else:
-        deadline = ci - timedelta(days=3)
+        # A manually-set deadline (control panel's Cancel deadline column)
+        # wins; with none set, falls back to the old default of 3 days
+        # before check-in.
+        deadline_str = p.get("deadline")
+        deadline = date.fromisoformat(deadline_str) if deadline_str else (ci - timedelta(days=3))
         policy = {"code": "3D100P_100P",
                   "translatedCancellationText": f"Free cancellation before {deadline.isoformat()}.",
                   "date": [{"before": iso_day(deadline), "rate": {"inclusive": 0}},
@@ -353,7 +361,19 @@ async def set_property(pid: str, request: Request):
     b = await request.json()
     if b.get("scenario") not in SCENARIOS:
         return JSONResponse({"error": f"scenario must be one of {list(SCENARIOS)}"}, status_code=400)
-    PROPERTIES[pid] = {"scenario": b["scenario"], "price": b.get("price", prop(pid)["price"])}
+    deadline = b.get("deadline") or None
+    if deadline:
+        try:
+            date.fromisoformat(deadline)
+        except ValueError:
+            return JSONResponse({"error": "deadline must be YYYY-MM-DD"}, status_code=400)
+    existing = prop(pid)
+    PROPERTIES[pid] = {
+        "scenario": b["scenario"],
+        "price": b.get("price", existing["price"]),
+        "refundable": bool(b.get("refundable", existing.get("refundable", True))),
+        "deadline": deadline,
+    }
     _save_state()
     return {pid: {**PROPERTIES[pid], "label": label(pid)}}
 

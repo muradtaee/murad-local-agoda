@@ -30,7 +30,7 @@ label{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-size:12p
 
 <div class="card"><h2>Hotels</h2>
 <p class="sub">Price = per room per night, in the search currency. Total = price × (1 + tax %) × nights × rooms.</p>
-<div class="wrap"><table><thead><tr><th>Property id</th><th>Scenario</th><th>Price / night</th><th>Example: 1 room, 1 night</th><th></th></tr></thead><tbody id="hotels"></tbody></table></div>
+<div class="wrap"><table><thead><tr><th>Property id</th><th>Scenario</th><th>Price / night</th><th>Example: 1 room, 1 night</th><th>Refundable</th><th>Cancel deadline</th><th></th></tr></thead><tbody id="hotels"></tbody></table></div>
 <p class="row" style="margin:14px 0 0"><input id="newId" placeholder="Any property id, e.g. 12345"><button onclick="addHotel()">Add hotel</button></p>
 <p class="row" style="margin:10px 0 0"><button class="pri" onclick="saveAllHotels()">Save all</button></p>
 <p class="row" style="margin:10px 0 0"><input id="bulkPrice" type="number" step="0.01" min="0" placeholder="Price for every hotel"><button class="pri" onclick="setAllPrices()">Set all to this price &amp; save</button></p></div>
@@ -66,6 +66,8 @@ async function load(){
     <td>${id}</td><td><select class="sc">${opts(p.scenario)}</select></td>
     <td><input class="pr" type="number" step="0.01" min="0" value="${p.price}"></td>
     <td>${(p.price*(1+s.tax_percent/100)).toFixed(2)}</td>
+    <td><select class="rf"><option value="true" ${p.refundable!==false?'selected':''}>Refundable</option><option value="false" ${p.refundable===false?'selected':''}>Non-refundable</option></select></td>
+    <td><input class="dl" type="date" value="${p.deadline||''}" title="Blank = 3 days before check-in (default)"></td>
     <td class="row"><button class="pri" onclick="saveHotel('${id}')">Save</button><button class="bad" onclick="removeHotel('${id}')">Remove</button></td></tr>`).join('');
   $('bookings').innerHTML=a.itineraries.length?a.itineraries.slice().reverse().map(i=>`<tr><td>${i.itinerary_id}</td><td>${i.affiliate_reference_id}</td><td>${i.property_id}</td>
     <td>${i.rooms.map(r=>`<span class="st-${r.status}">${r.status}</span>`).join(', ')}</td>
@@ -77,16 +79,24 @@ async function saveSettings(){
   for(const k of ['tax_percent','price_change_percent','timeout_seconds','slow_seconds'])b[k]=Number($(k).value);
   await api('/__admin/settings',{method:'POST',body:JSON.stringify(b)});await load();remember();toast('Settings saved');
 }
+function hotelRowBody(tr){
+  return {
+    scenario: tr.querySelector('.sc').value,
+    price: Number(tr.querySelector('.pr').value),
+    refundable: tr.querySelector('.rf').value === 'true',
+    deadline: tr.querySelector('.dl').value || null,
+  };
+}
 async function saveHotel(id){
   const tr=document.querySelector(`tr[data-id="${id}"]`);
-  await api('/__admin/properties/'+encodeURIComponent(id),{method:'POST',body:JSON.stringify({scenario:tr.querySelector('.sc').value,price:Number(tr.querySelector('.pr').value)})});
+  await api('/__admin/properties/'+encodeURIComponent(id),{method:'POST',body:JSON.stringify(hotelRowBody(tr))});
   await load();remember();toast('Hotel '+id+' saved');
 }
 async function saveAllHotels(){
   const rows=[...document.querySelectorAll('#hotels tr[data-id]')];
   if(!rows.length)return toast('No hotels to save');
   await Promise.all(rows.map(tr=>api('/__admin/properties/'+encodeURIComponent(tr.dataset.id),
-    {method:'POST',body:JSON.stringify({scenario:tr.querySelector('.sc').value,price:Number(tr.querySelector('.pr').value)})})));
+    {method:'POST',body:JSON.stringify(hotelRowBody(tr))})));
   await load();remember();toast(`Saved ${rows.length} hotel(s)`);
 }
 async function setAllPrices(){
@@ -97,7 +107,7 @@ async function setAllPrices(){
 }
 async function addHotel(){
   const id=$('newId').value.trim();if(!/^\d+$/.test(id))return toast('Property id must be digits');
-  await api('/__admin/properties/'+id,{method:'POST',body:JSON.stringify({scenario:'CONFIRM',price:100})});$('newId').value='';await load();remember();toast('Hotel '+id+' added');
+  await api('/__admin/properties/'+id,{method:'POST',body:JSON.stringify({scenario:'CONFIRM',price:100,refundable:true,deadline:null})});$('newId').value='';await load();remember();toast('Hotel '+id+' added');
 }
 async function removeHotel(id){await api('/__admin/properties/'+id,{method:'DELETE'});await load();remember();toast('Hotel '+id+' removed')}
 async function setBooking(id,st){await api(`/__admin/itineraries/${id}/status`,{method:'POST',body:JSON.stringify({status:st})});await load();toast('Booking set to '+st)}
@@ -105,7 +115,7 @@ async function reapply(){
   let saved;try{saved=JSON.parse(localStorage.getItem('fakeSupplierSetup')||'null')}catch(e){}
   if(!saved)return toast('No saved setup in this browser yet');
   await api('/__admin/settings',{method:'POST',body:JSON.stringify(saved.settings)});
-  for(const [id,p] of Object.entries(saved.properties))await api('/__admin/properties/'+id,{method:'POST',body:JSON.stringify({scenario:p.scenario,price:p.price})});
+  for(const [id,p] of Object.entries(saved.properties))await api('/__admin/properties/'+id,{method:'POST',body:JSON.stringify({scenario:p.scenario,price:p.price,refundable:p.refundable,deadline:p.deadline})});
   await load();toast('Saved setup re-applied');
 }
 async function resetAll(){if(!confirm('Reset hotels, settings and bookings to defaults?'))return;
